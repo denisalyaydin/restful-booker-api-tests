@@ -1,0 +1,56 @@
+name: API Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 6 * * 1'   # every Monday – checks that the public API still behaves the same
+
+jobs:
+  api-tests:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build
+        run: dotnet build RestfulBooker.ApiTests.csproj -c Release
+
+      - name: API tests (RestSharp + NUnit)
+        run: >
+          dotnet test RestfulBooker.ApiTests.csproj -c Release --no-build
+          --filter "TestCategory!=KnownBug"
+          --logger "trx;LogFileName=api-tests.trx" --results-directory TestResults
+
+      # These tests describe the correct behaviour and fail because of known API bugs.
+      # They are reported, but do not make the build red.
+      - name: Known bug tests (expected to fail)
+        continue-on-error: true
+        run: >
+          dotnet test RestfulBooker.ApiTests.csproj -c Release --no-build
+          --filter "TestCategory=KnownBug"
+          --logger "trx;LogFileName=known-bugs.trx" --results-directory TestResults
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Postman tests (Newman)
+        run: |
+          npm install -g newman newman-reporter-htmlextra
+          newman run postman/RestfulBooker.postman_collection.json \
+            -e postman/RestfulBooker.postman_environment.json \
+            -r cli,htmlextra \
+            --reporter-htmlextra-export TestResults/newman-report.html
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: TestResults
